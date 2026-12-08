@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bridge Deck Decline Predictor</title>
+<meta name="claude:search" content="An interactive companion to a machine learning study of bridge deck deterioration in the US National Bridge Inventory. Enter a bridge's 2024 inspection record and two trained models (logistic regression and XGBoost) estimate the chance that its deck rating drops by the next inspection, with the factors behind the estimate. Browse real bridges with held-out predictions, a tile map of how well the models transfer to each state, and the study's main findings. A calculator, map and results dashboard in one page.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap">
+<style>
+/* VOICE work: a research tool shown to a professor and classmates, calm and exact
+   IDEA the FHWA inspection record (SI&A sheet): coded fields in ruled boxes, an engineer's result stamp
+   PICTURE the live result: two large probabilities on a risk ruler, then the factor bars and a what-if curve
+   COLOUR white ground, black ink, concrete grey planes, safety yellow on the flag only; Paul Tol blue (LR) and red (XGBoost)
+   TYPE Hanken Grotesk throughout, weights for contrast
+   LAYOUT laptop: form left, sticky result right; phone: result, then form, with a slim sticky result bar */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#141413);--ink:light-dark(#111111,#ededea);--mut:light-dark(#55554f,#a9a9a2);--con:light-dark(#d8d8d4,#2b2b29);--con2:light-dark(#efefec,#1f1f1d);--rule:light-dark(#bdbdb7,#45453f);--yel:#ffe600;--lr:light-dark(#4477aa,#77aadd);--xgb:light-dark(#cc3d51,#ee8866);--rf:light-dark(#228833,#66bb66);--up:light-dark(#b2324a,#ee8899);--dn:light-dark(#2d6a9f,#88bbee)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Hanken Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+h1,h2,h3{line-height:1.08;letter-spacing:-.02em;text-wrap:balance;margin:0}
+h2{font-size:clamp(24px,3.2vw,32px);font-weight:700}h3{font-size:17px;font-weight:700}
+p{margin:0 0 .7em}.mut{color:var(--mut)}.small{font-size:14px}.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+button,select,input{font:inherit;font-size:16px;color:inherit}
+button{cursor:pointer;min-height:44px;border:1px solid var(--ink);background:var(--bg);border-radius:4px;padding:0 14px}
+button:hover{background:var(--con2)}button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(--lr);outline-offset:2px}
+.band{padding:clamp(22px,3.5vw,48px) max(5vw,16px)}.wrap{max-width:1240px;margin:0 auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--con);padding-block:18px 0}
+.top h1{font-size:clamp(30px,4.4vw,46px);font-weight:700}
+.top .lead{max-width:68ch;margin:8px 0 14px}
+.tabs{display:flex;gap:4px;flex-wrap:wrap}
+.tabs a{display:flex;align-items:center;min-height:44px;padding:0 16px;color:var(--ink);text-decoration:none;font-weight:600;border-radius:4px 4px 0 0}
+.tabs a[aria-current=page]{background:var(--bg)}
+.tabs a:not([aria-current=page]):hover{background:color-mix(in srgb,var(--bg) 45%,transparent)}
+</style>
+<header class="top band" style="padding-bottom:0">
+ <div class="wrap">
+  <h1>Bridge deck decline predictor</h1>
+  <p class="lead">Will a bridge's deck rating drop between two yearly National Bridge Inventory snapshots? Two models trained on 186,280 bridges in 31 states give the answer for any bridge you describe, and the other tabs show how well that works in states the models never saw.</p>
+  <nav class="tabs" aria-label="Sections">
+   <a href="#predict" data-v="predict">Try a bridge</a>
+   <a href="#bridges" data-v="bridges">Real bridges</a>
+   <a href="#states" data-v="states">State map</a>
+   <a href="#findings" data-v="findings">Findings</a>
+  </nav>
+ </div>
+</header>
+
+<style>
+.view{display:none}.view.on{display:block}
+.calc{display:grid;gap:28px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:900px){.calc{grid-template-columns:minmax(0,1.12fr) minmax(0,1fr)}.res{position:sticky;top:12px;align-self:start;order:2}.form{order:1}}
+.presets{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+.presets button{font-size:15px}
+fieldset{border:0;border-top:2px solid var(--ink);margin:0 0 18px;padding:10px 0 0}
+legend{font-weight:700;font-size:17px;padding:0 8px 0 0}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13.5em),1fr));gap:10px 14px}
+.f label{display:block;font-size:14px;font-weight:600;margin-bottom:3px}
+.f input,.f select{width:100%;min-height:44px;border:1px solid var(--rule);border-radius:4px;background:var(--bg);padding:6px 10px}
+.f .h{display:block;font-size:13px;color:var(--mut);margin-top:2px}
+.res{border:1px solid var(--rule);border-radius:6px;padding:18px;background:var(--bg)}
+.ask{font-weight:600;margin:0 0 10px}
+.pp{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.pp div{border-top:6px solid var(--c);padding-top:6px}
+.pp b{display:block;font-size:clamp(44px,6vw,64px);line-height:1;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.pp span{font-size:14px;font-weight:600}
+.ruler{position:relative;height:74px;margin:18px 0 4px}
+.ruler .bar{position:absolute;left:0;right:0;top:30px;height:10px;background:linear-gradient(90deg,var(--con2),var(--con))}
+.ruler .zone{position:absolute;top:30px;height:10px;right:0;background:repeating-linear-gradient(135deg,var(--con) 0 4px,var(--rule) 4px 6px)}
+.mk{position:absolute;top:0;transform:translateX(-50%);font-size:13px;white-space:nowrap;text-align:center}
+.mk i{display:block;width:2px;height:16px;margin:2px auto 0;background:var(--ink)}
+.dot{position:absolute;top:26px;width:18px;height:18px;border-radius:50%;transform:translateX(-50%);border:3px solid var(--bg);background:var(--c);transition:left .35s}
+.axis{display:flex;justify-content:space-between;font-size:13px;color:var(--mut)}
+.flag{margin:14px 0 6px;padding:10px 12px;border-radius:4px;font-weight:600;background:var(--con2)}
+.flag.hi{background:var(--yel);color:#111}
+.contrib{margin-top:16px}
+.cr{display:grid;grid-template-columns:minmax(0,9.5em) minmax(0,1fr) 4.2em;gap:8px;align-items:center;font-size:14px;padding:3px 0}
+.cr .t{position:relative;height:14px;background:linear-gradient(var(--rule),var(--rule)) center/1px 100% no-repeat}
+.cr .t s{position:absolute;top:1px;height:12px;border-radius:2px}
+.cr .v{text-align:right}
+.what{margin-top:16px}
+.what .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+.what select{min-height:44px;border:1px solid var(--rule);border-radius:4px;background:var(--bg);padding:0 8px}
+.fig{position:relative;height:230px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font:13px "Hanken Grotesk",system-ui,sans-serif;fill:var(--mut);paint-order:stroke;stroke:var(--bg);stroke-width:4px}
+.key{display:flex;gap:14px;flex-wrap:wrap;font-size:14px}.key span::before{content:"";display:inline-block;width:14px;height:3px;background:var(--c);vertical-align:middle;margin-right:6px}
+.note{font-size:14px;color:var(--mut);border-left:3px solid var(--rule);padding-left:10px;margin-top:14px}
+.sbar{display:none}
+@media(max-width:899px){.sbar{display:flex;position:sticky;top:0;z-index:5;gap:16px;align-items:center;justify-content:space-between;background:var(--ink);color:var(--bg);padding:8px max(5vw,16px);font-size:15px}.sbar b{font-size:20px}}
+</style>
+<div class="sbar" id="sbar" aria-hidden="true"><span>LR <b id="sbLR" class="num">--</b></span><span>XGBoost <b id="sbX" class="num">--</b></span><span id="sbF">--</span></div>
+<main>
+<section class="view band" id="v-predict" aria-labelledby="h-pred">
+ <div class="wrap calc">
+  <div class="res" aria-live="polite">
+   <h2 id="h-pred" style="font-size:22px">Predicted chance of a deck rating drop</h2>
+   <p class="ask mut small">From this bridge's 2024 record to its 2025 record</p>
+   <div class="pp">
+    <div style="--c:var(--lr)"><b id="pLR" class="num">--</b><span>Logistic Regression</span></div>
+    <div style="--c:var(--xgb)"><b id="pX" class="num">--</b><span>XGBoost</span></div>
+   </div>
+   <div class="ruler" id="ruler"></div>
+   <div class="axis" id="raxis"></div>
+   <div class="flag" id="flag">--</div>
+   <div class="contrib">
+    <h3>What moves the Logistic Regression estimate</h3>
+    <p class="small mut" style="margin:2px 0 6px">Compared with the average bridge in the 31 training states. Odds above 1 raise the chance, below 1 lower it. In the training data 45% of decks rated 9 dropped by the next year, against 3% of decks rated 5, so a high rating raises the estimate.</p>
+    <div id="contrib"></div>
+   </div>
+   <div class="what">
+    <div class="row"><h3>What if</h3>
+     <label for="wv" class="small">change</label>
+     <select id="wv"><option value="deck_rating">Deck rating</option><option value="yb">Year built</option><option value="adt">Daily traffic (ADT)</option><option value="inspect_freq_months">Inspection interval</option></select>
+     <span class="small mut">all else as entered</span></div>
+    <div class="fig" id="wfig"><svg id="wsvg" role="img" aria-label="Predicted chance across values of the chosen field"></svg></div>
+    <div class="key"><span style="--c:var(--lr)">Logistic Regression</span><span style="--c:var(--xgb)">XGBoost</span><span style="--c:var(--mut)">Average decline rate</span></div>
+   </div>
+   <p class="note">A research model of a recorded rating change in public NBI data, not an engineering assessment of any bridge. The Random Forest that narrowly won the paper's comparison is too large to run in a browser, so this page uses the other two final models.</p>
+  </div>
+  <form class="form" id="form" autocomplete="off">
+   <div class="presets" role="group" aria-label="Example bridges">
+    <button type="button" data-p="0">Typical concrete bridge</button>
+    <button type="button" data-p="1">Aging steel bridge</button>
+    <button type="button" data-p="2">New prestressed bridge</button>
+   </div>
+   <p class="small mut" style="margin-top:-6px">Examples made up for this page. Leave a number blank if it is unknown; the model then uses the typical training value and notes that it was missing.</p>
+   <div id="fsets"></div>
+  </form>
+ </div>
+</section>
+
+<style>
+.ctl{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:end;margin:14px 0 18px}
+.ctl label{display:block;font-size:14px;font-weight:600}
+.ctl select{min-height:44px;border:1px solid var(--rule);border-radius:4px;background:var(--bg);padding:0 10px;min-width:12em}
+.seg{display:flex;border:1px solid var(--ink);border-radius:4px;overflow:hidden}
+.seg button{border:0;border-radius:0;min-height:42px}.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5em,1fr));gap:0;border-top:2px solid var(--ink);border-bottom:1px solid var(--rule);margin-bottom:18px}
+.stats div{padding:10px 12px 10px 0}.stats b{display:block;font-size:26px;line-height:1.1;font-variant-numeric:tabular-nums}.stats span{font-size:14px;color:var(--mut)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th{text-align:left;font-size:14px;color:var(--mut);font-weight:600;border-bottom:2px solid var(--ink);padding:6px 8px}
+td{border-bottom:1px solid var(--con);padding:6px 8px;vertical-align:middle}
+td.r,th.r{text-align:right}
+.meter{display:inline-block;width:56px;height:8px;background:var(--con2);margin-left:6px;vertical-align:middle;position:relative}.meter s{position:absolute;inset:0 auto 0 0;background:var(--c)}
+.tag{display:inline-block;font-size:13px;font-weight:700;padding:2px 8px;border-radius:3px;white-space:nowrap}
+.tag.y{background:var(--yel);color:#111}.tag.n{background:var(--con2)}
+td button{min-height:36px;font-size:14px;padding:0 10px}
+.loading{padding:30px 0}
+@media(max-width:600px){table{font-size:14px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0}.stack td::before{content:attr(data-l);color:var(--mut);font-size:13px}}
+</style>
+<section class="view band" id="v-bridges" aria-labelledby="h-br">
+ <div class="wrap">
+  <h2 id="h-br">Real bridges, predicted by models that never saw their state</h2>
+  <p class="mut" style="max-width:70ch;margin-top:8px">For the 31 training states each estimate comes from a model trained on the other 30 states. For Ohio, Colorado and Pennsylvania it comes from the final models, tested once on those held-back states. Each list is a sample of 100 bridges with 30 that declined, so declines are more common here than in the state as a whole.</p>
+  <div class="ctl">
+   <div><label for="bst">State</label><select id="bst"></select></div>
+   <div><span class="small" style="font-weight:600;display:block">Show</span><div class="seg" id="bflt"><button type="button" data-f="all" aria-pressed="true">All</button><button type="button" data-f="1" aria-pressed="false">Declined</button><button type="button" data-f="0" aria-pressed="false">Held steady</button></div></div>
+   <div><label for="bsort">Order</label><select id="bsort"><option value="lr">Highest LR risk first</option><option value="xgb">Highest XGBoost risk first</option><option value="low">Lowest LR risk first</option></select></div>
+  </div>
+  <div class="stats" id="bstats"></div>
+  <p id="bcheck" style="max-width:75ch"></p>
+  <div id="blist"><p class="loading mut" id="bload">Loading bridge records...</p></div>
+ </div>
+</section>
+
+<style>
+.mapgrid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:28px;align-items:start}
+@media(max-width:860px){.mapgrid{grid-template-columns:minmax(0,1fr)}}
+.tiles{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:3px}
+.tl{aspect-ratio:1;border:0;border-radius:3px;padding:0;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:13px;font-weight:700;line-height:1.1;background:var(--con2);color:var(--mut)}
+.tl small{font-weight:500;font-size:12px}
+.tl.ext{outline:3px solid var(--ink);outline-offset:-3px}
+.tl.sel{box-shadow:0 0 0 3px var(--yel),0 0 0 5px var(--ink)}
+.tl:disabled{cursor:default;background:transparent;border:1px dashed var(--con)}
+@media(max-width:520px){.tl small{display:none}.tl{font-size:12px}}
+.legend{display:flex;align-items:center;gap:8px;font-size:13px;margin-top:10px;flex-wrap:wrap}
+.legend .g{height:12px;flex:0 1 160px;border-radius:2px}
+.card{border-top:2px solid var(--ink);padding-top:10px}
+.card dl{display:grid;grid-template-columns:auto auto;gap:4px 14px;margin:8px 0 0}
+.card dt{color:var(--mut);font-size:14px}.card dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.rank{margin-top:22px}
+#rank{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,20em),1fr));gap:0 36px}
+.rk{display:grid;grid-template-columns:2.6em minmax(0,1fr) 3.4em;gap:8px;align-items:center;font-size:14px;padding:2px 0;border:0;background:none;width:100%;min-height:26px;text-align:left;border-radius:0}
+.rk s{display:block;height:12px;background:var(--c);border-radius:0 2px 2px 0}
+.rk.ext b{text-decoration:underline}
+</style>
+<section class="view band" id="v-states" aria-labelledby="h-st">
+ <div class="wrap">
+  <h2 id="h-st">Prediction quality varies by state</h2>
+  <p class="mut" id="stlead" style="max-width:72ch;margin-top:8px"></p>
+  <div class="ctl">
+   <div><span class="small" style="font-weight:600;display:block">Model</span><div class="seg" id="smod"><button type="button" data-m="lr" aria-pressed="true">Logistic Regression</button><button type="button" data-m="xgb" aria-pressed="false">XGBoost</button></div></div>
+   <div><span class="small" style="font-weight:600;display:block">Measure</span><div class="seg" id="smet"><button type="button" data-k="lift" aria-pressed="true">Lift</button><button type="button" data-k="AP" aria-pressed="false">Average precision</button></div></div>
+  </div>
+  <div class="mapgrid">
+   <div>
+    <div class="tiles" id="tiles"></div>
+    <div class="legend" id="legend"></div>
+    <p class="small mut" style="margin-top:8px">Outlined tiles are the three test states. Dashed tiles were not in the study.</p>
+   </div>
+   <div class="card" id="scard"></div>
+  </div>
+  <div class="rank"><h3>All 34 states, ranked</h3><div id="rank" style="margin-top:8px"></div></div>
+ </div>
+</section>
+
+<style>
+.fset{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:28px;padding-block:26px;border-top:2px solid var(--ink)}
+.fset:first-of-type{border-top:0;padding-top:8px}
+@media(max-width:820px){.fset{grid-template-columns:minmax(0,1fr)}}
+.hb{display:grid;grid-template-columns:minmax(0,10em) minmax(0,1fr) 4.6em;gap:10px;align-items:center;font-size:14px;padding:5px 0}
+.hb .t{position:relative;height:18px}
+.hb .t s{position:absolute;top:3px;height:12px;background:var(--c);border-radius:2px}
+.hb .t i{position:absolute;top:8px;height:2px;background:var(--ink)}
+.hb .t i::before,.hb .t i::after{content:"";position:absolute;top:-5px;width:2px;height:12px;background:var(--ink)}
+.hb .t i::before{left:0}.hb .t i::after{right:0}
+.hb .t u{position:absolute;top:-2px;bottom:-2px;width:1px;background:var(--mut)}
+.hb .v{text-align:right;font-variant-numeric:tabular-nums}
+.ax{display:grid;grid-template-columns:minmax(0,10em) minmax(0,1fr) 4.6em;gap:10px;font-size:13px;color:var(--mut)}
+.ax div{display:flex;justify-content:space-between}
+.sub{font-weight:700;font-size:15px;margin:14px 0 2px}
+</style>
+<section class="view band" id="v-findings" aria-labelledby="h-fi">
+ <div class="wrap">
+  <h2 id="h-fi" class="sr" style="position:absolute;left:-9999px">Findings</h2>
+  <div class="fset">
+   <div><h2>Random splits flatter the tree models by 5 to 7 points</h2>
+    <p style="margin-top:10px">Hypothesis 1. Each model was scored twice on the same bridges: once when other bridges from the same state were in training (random 5-fold) and once when whole states were held out (geographic 5-fold). The bars show how much higher random validation scored each state, on average, in average precision points.</p>
+    <p class="mut small">Matched-subset estimate over 31 states with a 95% bootstrap interval over states. A baseline that uses only the deck rating shows no gap, as it should.</p></div>
+   <div id="g1"></div>
+  </div>
+  <div class="fset">
+   <div><h2>On the three test states, Random Forest wins only through Pennsylvania</h2>
+    <p style="margin-top:10px">Hypothesis 2. The models were frozen and then run once on Ohio, Colorado and Pennsylvania. Random Forest had the highest mean average precision, which passes the rule set before the test, but it beat Logistic Regression in one state only. XGBoost did not beat it.</p>
+    <p class="mut small">Differences in average precision points against Logistic Regression, with 95% bridge-level bootstrap intervals.</p></div>
+   <div id="g2"></div>
+  </div>
+  <div class="fset">
+   <div><h2>Training on nearby or same-climate states did not help</h2>
+    <p style="margin-top:10px">Exploratory. For each target state, models were trained on its nearest states, its farthest states, random states, or states in the same NOAA climate region. No choice of source states was reliably better than random states.</p>
+    <p class="mut small">Mean difference in average precision points across 30 target states, 95% bootstrap interval over states. The count shows how many targets improved.</p></div>
+   <div id="g3"></div>
+  </div>
+  <div class="fset">
+   <div><h2>The 2024 deck rating carries most of the signal</h2>
+    <p style="margin-top:10px">Permutation importance under geographic validation: how much average precision falls when one predictor is shuffled. The deck rating matters far more than anything else, which is why the deck-rating-only baseline is hard to beat in new states.</p></div>
+   <div id="g4"></div>
+  </div>
+  <p class="small mut" style="border-top:1px solid var(--rule);padding-top:14px">EE 5331 final project, Mithun Ray, Texas State University. Data: FHWA National Bridge Inventory, 2024 and 2025 national files. Outcome: the 2025 deck rating (Item 58) is lower than the 2024 rating. Code labels follow the FHWA Recording and Coding Guide (1995) and its 2011 revision of Item 31.</p>
+ </div>
+</section>
+</main>
+
+<script src="engine.js"></script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = v => String(v).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pct = (p, d = 1) => (100 * p).toFixed(d) + "%";
+let M = null, R = null, B = null, AVG = 0.087;
+
+// ---------- FHWA code labels ----------
+const COND = {9:"9 Excellent",8:"8 Very good",7:"7 Good",6:"6 Satisfactory",5:"5 Fair",4:"4 Poor",3:"3 Serious",2:"2 Critical",1:"1 Imminent failure",0:"0 Failed"};
+const L = {
+ channel_rating: Object.assign({N:"N Not over waterway"}, COND),
+ recon_status: {none_recorded:"Never reconstructed", reconstructed:"Reconstructed (enter year)", unknown:"Not recorded"},
+ material_043A: {1:"Concrete",2:"Concrete continuous",3:"Steel",4:"Steel continuous",5:"Prestressed concrete",6:"Prestressed concrete continuous",7:"Wood or timber",8:"Masonry",9:"Aluminum, wrought or cast iron",0:"Other"},
+ design_type_043B: {1:"Slab",2:"Stringer or multi-beam",3:"Girder and floorbeam",4:"Tee beam",5:"Box beams, multiple",6:"Box beam, single or spread",7:"Frame",9:"Truss, deck",10:"Truss, through",11:"Arch, deck",12:"Arch, through",15:"Movable, lift",16:"Movable, bascule",17:"Movable, swing",21:"Segmental box girder",22:"Channel beam",0:"Other"},
+ deck_type_107: {1:"Concrete cast-in-place",2:"Concrete precast panels",3:"Open grating",4:"Closed grating",5:"Steel plate",6:"Corrugated steel",8:"Wood or timber",9:"Other",N:"Not applicable"},
+ wearing_surface_108A: {1:"Monolithic concrete",2:"Integral concrete",3:"Latex concrete",4:"Low slump concrete",5:"Epoxy overlay",6:"Bituminous",7:"Wood or timber",8:"Gravel",9:"Other",0:"None",N:"Not applicable"},
+ membrane_108B: {1:"Built-up",2:"Preformed fabric",3:"Epoxy",8:"Unknown",9:"Other",0:"None",N:"Not applicable"},
+ deck_protection_108C: {1:"Epoxy coated rebar",2:"Galvanized rebar",3:"Other coated rebar",4:"Cathodic protection",6:"Polymer impregnated",7:"Internally sealed",8:"Unknown",9:"Other",0:"None",N:"Not applicable"},
+ functional_class_026: {1:"Rural interstate",2:"Rural principal arterial",6:"Rural minor arterial",7:"Rural major collector",8:"Rural minor collector",9:"Rural local",11:"Urban interstate",12:"Urban freeway or expressway",14:"Urban principal arterial",16:"Urban minor arterial",17:"Urban collector",19:"Urban local"},
+ owner_022: {1:"State highway agency",2:"County highway agency",3:"Town or township",4:"City or municipal",11:"State park or forest",21:"Other state agency",25:"Other local agency",26:"Private",27:"Railroad",31:"State toll authority",32:"Local toll authority",62:"Bureau of Indian Affairs",63:"Fish and Wildlife",64:"U.S. Forest Service",66:"National Park Service",68:"Bureau of Land Management",69:"Bureau of Reclamation",70:"Corps of Engineers (civil)",72:"Air Force",73:"Navy or Marines",74:"Army",80:"Unknown"},
+ design_load_031: {1:"H 10",2:"H 15",3:"HS 15",4:"H 20",5:"HS 20",6:"HS 20+Mod",9:"HS 25 or greater",A:"HL 93",B:"Greater than HL 93",C:"Other",0:"Unknown"},
+ nhs_104: {0:"Not on the NHS",1:"On the National Highway System"}
+};
+L.maintenance_021 = L.owner_022;
+const NAME = {deck_rating:"Deck rating",super_rating:"Superstructure rating",sub_rating:"Substructure rating",channel_rating:"Channel rating",bridge_age:"Age",yb:"Year built",recon_status:"Reconstruction",years_since_recon:"Years since rebuild",log_adt:"Daily traffic",adt:"Daily traffic (ADT)",adt_count_age:"Age of traffic count",adty:"Year of traffic count",truck_pct:"Truck share",deck_width_m:"Deck width",roadway_width_m:"Roadway width",max_span_m:"Longest span",structure_len_m:"Structure length",main_spans:"Main spans",lanes_on:"Lanes on bridge",skew_deg:"Skew",inspect_freq_months:"Inspection interval",material_043A:"Material",design_type_043B:"Design type",deck_type_107:"Deck type",wearing_surface_108A:"Wearing surface",membrane_108B:"Membrane",deck_protection_108C:"Deck protection",functional_class_026:"Road class",owner_022:"Owner",maintenance_021:"Maintained by",design_load_031:"Design load",nhs_104:"National Highway System"};
+
+const GROUPS = [
+ ["Condition ratings (0 to 9)", [["deck_rating","cond","Item 58"],["super_rating","cond","Item 59"],["sub_rating","cond","Item 60"],["channel_rating","cat","Item 61"]]],
+ ["Age and history", [["yb","n","Item 27, 1700 to 2024"],["recon_status","cat","Item 106"],["yr","n","Item 106, if rebuilt"],["inspect_freq_months","n","Item 91, months"]]],
+ ["Traffic", [["adt","n","Item 29, vehicles per day"],["adty","n","Item 30"],["truck_pct","n","Item 109, percent"],["lanes_on","n","Item 28A"]]],
+ ["Size and shape (metres, degrees)", [["deck_width_m","n","Item 52"],["roadway_width_m","n","Item 51"],["max_span_m","n","Item 48"],["structure_len_m","n","Item 49"],["main_spans","n","Item 45"],["skew_deg","n","Item 34"]]],
+ ["Structure and deck", [["material_043A","cat","Item 43A"],["design_type_043B","cat","Item 43B"],["deck_type_107","cat","Item 107"],["wearing_surface_108A","cat","Item 108A"],["membrane_108B","cat","Item 108B"],["deck_protection_108C","cat","Item 108C"],["design_load_031","cat","Item 31"]]],
+ ["Route and ownership", [["functional_class_026","cat","Item 26"],["nhs_104","cat","Item 104"],["owner_022","cat","Item 22"],["maintenance_021","cat","Item 21"]]]
+];
+NAME.yr = "Year reconstructed";
+const PRESETS = [
+ {deck_rating:7,super_rating:7,sub_rating:7,channel_rating:"7",yb:1985,recon_status:"none_recorded",yr:"",inspect_freq_months:24,adt:3500,adty:2021,truck_pct:8,lanes_on:2,deck_width_m:12.5,roadway_width_m:11.0,max_span_m:15,structure_len_m:45,main_spans:3,skew_deg:0,material_043A:"5",design_type_043B:"2",deck_type_107:"1",wearing_surface_108A:"1",membrane_108B:"0",deck_protection_108C:"0",design_load_031:"5",functional_class_026:"7",nhs_104:"0",owner_022:"1",maintenance_021:"1"},
+ {deck_rating:5,super_rating:5,sub_rating:6,channel_rating:"6",yb:1958,recon_status:"reconstructed",yr:1988,inspect_freq_months:12,adt:14200,adty:2019,truck_pct:12,lanes_on:4,deck_width_m:20.1,roadway_width_m:18.3,max_span_m:36.6,structure_len_m:152.4,main_spans:5,skew_deg:15,material_043A:"4",design_type_043B:"2",deck_type_107:"1",wearing_surface_108A:"6",membrane_108B:"0",deck_protection_108C:"0",design_load_031:"3",functional_class_026:"14",nhs_104:"1",owner_022:"1",maintenance_021:"1"},
+ {deck_rating:9,super_rating:9,sub_rating:9,channel_rating:"8",yb:2021,recon_status:"none_recorded",yr:"",inspect_freq_months:24,adt:8200,adty:2022,truck_pct:10,lanes_on:2,deck_width_m:13.4,roadway_width_m:12.2,max_span_m:30.5,structure_len_m:61,main_spans:2,skew_deg:0,material_043A:"6",design_type_043B:"2",deck_type_107:"1",wearing_surface_108A:"1",membrane_108B:"0",deck_protection_108C:"1",design_load_031:"A",functional_class_026:"6",nhs_104:"0",owner_022:"1",maintenance_021:"1"}
+];
+
+function buildForm() {
+ const keep = Object.fromEntries(M.lr.cats.map(c => [c.name, c]));
+ $("#fsets").innerHTML = GROUPS.map(([g, fs]) => `<fieldset><legend>${g}</legend><div class="fields">${fs.map(([k, t, h]) => {
+  let ctl;
+  if (t === "n") ctl = `<input id="f_${k}" name="${k}" type="number" inputmode="decimal" step="any">`;
+  else if (t === "cond") ctl = `<select id="f_${k}" name="${k}"><option value="">Unknown</option>${[9,8,7,6,5,4,3,2,1,0].map(v => `<option value="${v}">${COND[v]}</option>`).join("")}</select>`;
+  else {
+   const c = keep[k], lab = L[k];
+   const opts = k === "recon_status" ? Object.keys(lab) : c.keep;
+   ctl = `<select id="f_${k}" name="${k}">${opts.map(v => `<option value="${esc(v)}">${esc(lab && lab[v] ? lab[v] : v)}${k === "recon_status" || k === "channel_rating" ? "" : " (" + esc(v) + ")"}</option>`).join("")}${k === "recon_status" ? "" : '<option value="OTHER">Other or rare code</option>'}</select>`;
+  }
+  return `<div class="f"><label for="f_${k}">${NAME[k]}</label>${ctl}<span class="h">${h}</span></div>`;
+ }).join("")}</div></fieldset>`).join("");
+}
+function readForm() {
+ const o = {};
+ for (const el of $("#form").elements) if (el.name) o[el.name] = el.value === "" ? null : (el.type === "number" ? +el.value : el.value);
+ return o;
+}
+function fillForm(b) {
+ for (const el of $("#form").elements) if (el.name) {
+  let v = b[el.name];
+  if (el.tagName === "SELECT" && v != null && el.name !== "deck_rating" && el.name !== "super_rating" && el.name !== "sub_rating") {
+   v = String(v); if (![...el.options].some(o => o.value === v)) v = "OTHER";
+  }
+  el.value = v == null ? "" : (el.name.endsWith("_rating") && el.name !== "channel_rating" ? String(Math.round(v)) : v);
+ }
+ update();
+}
+
+// ---------- predict view ----------
+function predictAll(b) {
+ const x = BridgeEngine.features(b, M.base_year);
+ const lr = BridgeEngine.predictLR(x, M);
+ return { lr: lr.p, xgb: BridgeEngine.predictXGB(x, M), contrib: lr.contrib, x };
+}
+function update() {
+ const b = readForm();
+ $("#f_yr").disabled = b.recon_status !== "reconstructed";
+ const r = predictAll(b), thr = M.lr.threshold;
+ $("#pLR").textContent = pct(r.lr); $("#pX").textContent = pct(r.xgb);
+ $("#sbLR").textContent = pct(r.lr, 0); $("#sbX").textContent = pct(r.xgb, 0);
+ const mx = Math.max(0.4, Math.ceil(Math.max(r.lr, r.xgb) * 10) / 10), X = p => (100 * Math.min(p, mx) / mx).toFixed(2) + "%";
+ $("#ruler").innerHTML = `<div class="bar"></div><div class="zone" style="left:${X(thr)}"></div>
+  <div class="mk" style="left:${X(AVG)}">average ${pct(AVG, 1)}<i></i></div>
+  <div class="mk" style="left:${X(thr)};top:46px">flag line ${pct(thr, 0)}</div>
+  <div class="dot" style="left:${X(r.lr)};--c:var(--lr);top:19px" title="Logistic Regression"></div>
+  <div class="dot" style="left:${X(r.xgb)};--c:var(--xgb);top:33px" title="XGBoost"></div>`;
+ $("#raxis").innerHTML = [0, mx / 2, mx].map(v => `<span>${pct(v, 0)}</span>`).join("");
+ const n = (r.lr >= thr) + (r.xgb >= thr), f = $("#flag");
+ f.className = "flag" + (n ? " hi" : "");
+ f.textContent = n === 2 ? "Above the 13% flag line for both models: worth a closer look at the next inspection."
+  : n === 1 ? `Above the 13% flag line for ${r.lr >= thr ? "Logistic Regression" : "XGBoost"} only: a borderline case.`
+  : "Below the 13% flag line for both models.";
+ $("#sbF").textContent = n ? "Flagged" : "Not flagged";
+ const cs = Object.entries(r.contrib).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 7);
+ const cm = Math.max(0.5, ...cs.map(c => Math.abs(c[1])));
+ $("#contrib").innerHTML = cs.map(([k, c]) => {
+  const w = 50 * Math.abs(c) / cm;
+  return `<div class="cr"><span>${NAME[k]}</span><div class="t"><s style="${c >= 0 ? `left:50%;width:${w}%;background:var(--up)` : `left:${50 - w}%;width:${w}%;background:var(--dn)`}"></s></div><span class="v num">×${Math.exp(c).toFixed(2)}</span></div>`;
+ }).join("");
+ drawWhat(b);
+ try { localStorage.setItem("ndp-form", JSON.stringify(b)); } catch (e) {}
+}
+const WHAT = {
+ deck_rating: {xs: [3,4,5,6,7,8,9], fmt: v => v},
+ yb: {xs: Array.from({length: 32}, (_, i) => 1900 + 4 * i), fmt: v => v},
+ adt: {xs: [10,30,100,300,1000,3000,10000,30000,100000,200000], log: true, fmt: v => v >= 1000 ? v / 1000 + "k" : v},
+ inspect_freq_months: {xs: [6,12,24,48], fmt: v => v + " mo"}
+};
+function drawWhat(b) {
+ const s = $("#wsvg"), W = s.clientWidth, H = s.clientHeight; if (!W) return;
+ const k = $("#wv").value, spec = WHAT[k];
+ const pts = spec.xs.map(v => { const r = predictAll(Object.assign({}, b, {[k]: v})); return {v, lr: r.lr, xgb: r.xgb}; });
+ const ml = 44, mr = 12, mt = 12, mb = 30, ymax = Math.max(0.2, Math.ceil(Math.max(...pts.flatMap(p => [p.lr, p.xgb])) * 10) / 10);
+ const tx = v => spec.log ? Math.log10(v) : v, lo = tx(spec.xs[0]), hi = tx(spec.xs[spec.xs.length - 1]);
+ const sx = v => ml + (W - ml - mr) * (tx(v) - lo) / (hi - lo), sy = p => mt + (H - mt - mb) * (1 - p / ymax);
+ const line = key => pts.map((p, i) => (i ? "L" : "M") + sx(p.v).toFixed(1) + "," + sy(p[key]).toFixed(1)).join("");
+ const yt = [0, ymax / 2, ymax];
+ const ticks = spec.xs.filter((v, i, a) => k === "yb" ? (v % 20 === 0) : (W < 520 && a.length > 6 ? i % 2 === 0 : true));
+ const cur = b[k];
+ s.innerHTML = yt.map(t => `<line x1="${ml}" x2="${W - mr}" y1="${sy(t)}" y2="${sy(t)}" stroke="var(--con)"/><text x="${ml - 6}" y="${sy(t) + 4}" text-anchor="end">${pct(t, 0)}</text>`).join("")
+  + ticks.map(v => `<text x="${sx(v)}" y="${H - 8}" text-anchor="middle">${spec.fmt(v)}</text>`).join("")
+  + `<line x1="${ml}" x2="${W - mr}" y1="${sy(AVG)}" y2="${sy(AVG)}" stroke="var(--mut)" stroke-dasharray="4 4"/>`
+  + `<path d="${line("lr")}" fill="none" stroke="var(--lr)" stroke-width="2.5"/><path d="${line("xgb")}" fill="none" stroke="var(--xgb)" stroke-width="2.5"/>`
+  + (cur != null && tx(cur) >= lo && tx(cur) <= hi ? `<line x1="${sx(cur)}" x2="${sx(cur)}" y1="${mt}" y2="${H - mb}" stroke="var(--ink)" stroke-width="1.5"/><text x="${Math.min(sx(cur) + 6, W - 70)}" y="${mt + 12}" style="fill:var(--ink)">entered</text>` : "");
+}
+
+// ---------- real bridges ----------
+let bState = null, bF = "all";
+async function loadBridges() {
+ if (B) return;
+ const res = await fetch("bridges.json"), rd = res.body && res.body.getReader();
+ let txt = "";
+ if (rd) { const dec = new TextDecoder(); let got = 0; for (;;) { const {done, value} = await rd.read(); if (done) break; got += value.length; txt += dec.decode(value, {stream: true}); $("#bload").textContent = `Loading bridge records... ${(got / 1e6).toFixed(1)} MB`; } }
+ else txt = await res.text();
+ B = JSON.parse(txt);
+}
+function stateName(f) { const s = R.states.find(s => s.fips === f); return s ? s.name : f; }
+async function showBridges() {
+ const sel = $("#bst");
+ if (!sel.options.length) {
+  const st = [...R.states].sort((a, b) => a.name.localeCompare(b.name));
+  sel.innerHTML = st.map(s => `<option value="${esc(s.fips)}">${esc(s.name)}${s.role !== "development" ? " (test state)" : ""}</option>`).join("");
+  sel.value = bState || "42";
+ }
+ try { await loadBridges(); } catch (e) { $("#blist").innerHTML = '<p class="mut">The bridge records could not be loaded. Reload the page to try again.</p>'; return; }
+ renderBridges();
+}
+function renderBridges() {
+ if (!B) return;
+ const f = $("#bst").value, st = R.states.find(s => s.fips === f);
+ bState = f;
+ $("#bstats").innerHTML = [
+  [st.n.toLocaleString(), "bridges in the study"], [pct(st.rate, 1), "declined by 2025"],
+  [st.lr ? st.lr.lift.toFixed(2) + "×" : "--", "lift, Logistic Regression"], [st.xgb ? st.xgb.lift.toFixed(2) + "×" : "--", "lift, XGBoost"]
+ ].map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join("");
+ let rows = B.filter(b => b.fips === f);
+ const top = [...rows].sort((a, b) => b.plr - a.plr).slice(0, 20), hit = top.filter(b => b.y).length, base = rows.filter(b => b.y).length;
+ $("#bcheck").innerHTML = `In this sample, <b>${hit} of the 20</b> bridges Logistic Regression ranks highest declined, against ${base} of ${rows.length} in the whole sample.`;
+ if (bF !== "all") rows = rows.filter(b => String(b.y) === bF);
+ const o = $("#bsort").value;
+ rows.sort(o === "xgb" ? (a, b) => b.pxgb - a.pxgb : o === "low" ? (a, b) => a.plr - b.plr : (a, b) => b.plr - a.plr);
+ const thr = M.lr.threshold;
+ $("#blist").innerHTML = `<div class="scroll"><table class="stack"><thead><tr><th>Structure no.</th><th class="r">Deck 2024 to 2025</th><th>Logistic Regression</th><th>XGBoost</th><th>Outcome</th><th></th></tr></thead><tbody>${rows.map(b => `<tr>
+  <td data-l="Structure no." class="num">${esc(b.id)}</td>
+  <td data-l="Deck 2024 to 2025" class="r num">${esc(b.deck_rating)} to ${esc(b.d25)}</td>
+  <td data-l="Logistic Regression" class="num"><span>${pct(b.plr)}<span class="meter" style="--c:var(--lr)"><s style="width:${Math.min(100, 250 * b.plr)}%"></s></span>${b.plr >= thr ? " ●" : " &nbsp;"}</span></td>
+  <td data-l="XGBoost" class="num"><span>${pct(b.pxgb)}<span class="meter" style="--c:var(--xgb)"><s style="width:${Math.min(100, 250 * b.pxgb)}%"></s></span>${b.pxgb >= thr ? " ●" : " &nbsp;"}</span></td>
+  <td data-l="Outcome">${b.y ? '<span class="tag y">Declined</span>' : '<span class="tag n">Held steady</span>'}</td>
+  <td data-l=""><button type="button" data-id="${esc(b.fips + "|" + b.id)}">Try it</button></td></tr>`).join("")}</tbody></table></div>
+  <p class="small mut" style="margin-top:8px">● at or above the 13% flag line. "Try it" loads the bridge into the calculator, which uses the final models trained on all 31 training states, so its numbers can differ from the held-out ones here.</p>`;
+}
+
+// ---------- state map ----------
+const POS = {AK:[0,0],ME:[11,0],WI:[6,1],VT:[10,1],NH:[11,1],WA:[1,2],ID:[2,2],MT:[3,2],ND:[4,2],MN:[5,2],IL:[6,2],MI:[7,2],NY:[9,2],MA:[10,2],OR:[1,3],NV:[2,3],WY:[3,3],SD:[4,3],IA:[5,3],IN:[6,3],OH:[7,3],PA:[8,3],NJ:[9,3],CT:[10,3],RI:[11,3],CA:[1,4],UT:[2,4],CO:[3,4],NE:[4,4],MO:[5,4],KY:[6,4],WV:[7,4],VA:[8,4],MD:[9,4],DE:[10,4],AZ:[2,5],NM:[3,5],KS:[4,5],AR:[5,5],TN:[6,5],NC:[7,5],SC:[8,5],DC:[9,5],OK:[4,6],LA:[5,6],MS:[6,6],AL:[7,6],GA:[8,6],HI:[0,7],TX:[4,7],FL:[9,7]};
+let sm = "lr", sk = "lift", sSel = "48";
+const RAMP = ["#e8eff6", "#bcd2e6", "#87b0d3", "#4f88bb", "#285f95", "#123c66"];
+function colour(v, lo, hi) { const t = Math.max(0, Math.min(0.999, (v - lo) / (hi - lo))); return RAMP[Math.floor(t * RAMP.length)]; }
+function renderStates() {
+ const val = s => s[sm] ? s[sm][sk] : null, vs = R.states.map(val).filter(v => v != null);
+ const lo = Math.min(...vs), hi = Math.max(...vs), fmt = v => sk === "lift" ? v.toFixed(2) + "×" : pct(v, 1);
+ const lowS = R.states.reduce((a, b) => val(a) < val(b) ? a : b), hiS = R.states.reduce((a, b) => val(a) > val(b) ? a : b);
+ $("#stlead").textContent = `Held-out ${sk === "lift" ? "lift" : "average precision"} for ${sm === "lr" ? "Logistic Regression" : "XGBoost"} runs from ${fmt(lo)} in ${lowS.name} to ${fmt(hi)} in ${hiS.name}. Lift is average precision divided by the state's decline rate: 2× means the model's ranking finds declining decks about twice as well as picking bridges at random. Neighbouring states often score quite differently, so geography alone does not explain which states are hard to predict.`;
+ const by = Object.fromEntries(R.states.map(s => [s.postal, s]));
+ const cells = Object.entries(POS).map(([p, [c, r]]) => {
+  const s = by[p];
+  if (!s) return `<button class="tl" disabled style="grid-column:${c + 1};grid-row:${r + 1}" aria-label="${p}, not in the study">${p}</button>`;
+  const v = val(s), bg = colour(v, lo, hi), dark = RAMP.indexOf(bg) >= 3;
+  return `<button type="button" class="tl${s.role !== "development" ? " ext" : ""}${s.fips === sSel ? " sel" : ""}" data-f="${s.fips}" style="grid-column:${c + 1};grid-row:${r + 1};background:${bg};color:${dark ? "#fff" : "#111"}" aria-label="${esc(s.name)}: ${fmt(v)}">${p}<small>${sk === "lift" ? v.toFixed(1) : (100 * v).toFixed(0)}</small></button>`;
+ });
+ $("#tiles").innerHTML = cells.join("");
+ $("#legend").innerHTML = `<span class="num">${fmt(lo)}</span><span class="g" style="background:linear-gradient(90deg,${RAMP.join(",")})"></span><span class="num">${fmt(hi)}</span>`;
+ const s = R.states.find(s => s.fips === sSel), row = (k, lab) => s[k] ? `<dt>${lab}</dt><dd>${s[k].AP != null ? pct(s[k].AP, 1) + " AP, " + s[k].lift.toFixed(2) + "× lift" : "--"}</dd>` : "";
+ $("#scard").innerHTML = `<h3 style="font-size:24px">${esc(s.name)}</h3><p class="small mut" style="margin:4px 0 0">${s.role === "development" ? "Training state, scored by a model trained on the other 30 states" : "Test state, held back until the single final test"} · ${esc(s.region)} census region</p>
+  <dl><dt>Bridges</dt><dd>${s.n.toLocaleString()}</dd><dt>Declined by 2025</dt><dd>${s.declines.toLocaleString()} (${pct(s.rate, 1)})</dd>
+  ${row("deck", "Deck rating only")}${row("lr", "Logistic Regression")}${row("xgb", "XGBoost")}${row("rf", "Random Forest")}</dl>
+  <p style="margin-top:12px"><button type="button" id="seeB">See its bridges</button></p>`;
+ const sorted = [...R.states].sort((a, b) => val(b) - val(a));
+ $("#rank").innerHTML = sorted.map(s => `<button type="button" class="rk${s.role !== "development" ? " ext" : ""}" data-f="${s.fips}" style="--c:${sm === "lr" ? "var(--lr)" : "var(--xgb)"}"><b>${s.postal}</b><span><s style="width:${(100 * val(s) / hi).toFixed(1)}%"></s></span><span class="num" style="text-align:right">${fmt(val(s))}</span></button>`).join("");
+}
+
+// ---------- findings ----------
+function hbars(rows, lo, hi, unit) {
+ const X = v => (100 * (v - lo) / (hi - lo));
+ const zero = lo < 0 ? `<u style="left:${X(0)}%"></u>` : "";
+ return rows.map(r => r.sub ? `<div class="sub">${r.sub}</div>` : `<div class="hb"><span>${r.label}</span><div class="t">${zero}<s style="--c:${r.c};left:${Math.min(X(0), X(r.v))}%;width:${Math.abs(X(r.v) - X(0))}%"></s>${r.lo != null ? `<i style="left:${X(r.lo)}%;width:${X(r.hi) - X(r.lo)}%"></i>` : ""}</div><span class="v">${(r.v > 0 && lo < 0 ? "+" : "") + r.v.toFixed(unit)}${r.extra || ""}</span></div>`).join("")
+  + `<div class="ax"><span></span><div style="position:relative;height:16px">${[lo, lo < 0 ? 0 : null, hi].filter(v => v !== null).map(v => `<span style="position:absolute;left:${X(v)}%;transform:translateX(${v === lo ? 0 : v === hi ? -100 : -50}%)">${v}</span>`).join("")}</div><span></span></div>`;
+}
+function renderFindings() {
+ const col = {"Logistic Regression": "var(--lr)", "XGBoost": "var(--xgb)", "Random Forest": "var(--rf)", "Deck rating only (LR)": "var(--mut)", "Prevalence only": "var(--mut)"};
+ const short = {"Deck rating only (LR)": "Deck rating only", "Prevalence only": "Base rate only"};
+ const g = R.gap.filter(r => r.est === "matched-subset").sort((a, b) => b.pp - a.pp);
+ $("#g1").innerHTML = `<p class="sub" style="margin-top:0">Random minus geographic validation, AP points</p>` + hbars(g.map(r => ({label: short[r.model] || r.model, v: r.pp, lo: r.lo, hi: r.hi, c: col[r.model], extra: ""})), 0, 10, 2)
+  + `<p class="small mut" style="margin-top:8px">${g.map(r => `${short[r.model] || r.model}: higher in ${r.higher} of ${r.n} states`).join("; ")}.</p>`;
+ const P = R.pairs, rows = [];
+ for (const m of ["Random Forest", "XGBoost"]) {
+  rows.push({sub: `${m} minus Logistic Regression`});
+  P.filter(p => p.cmp.startsWith(m)).forEach(p => rows.push({label: p.state === "Mean of 3 states" ? "Mean of 3 states" : p.state, v: p.pp, lo: p.lo, hi: p.hi, c: col[m]}));
+ }
+ const ext = R.external.filter(e => e.model in col && !e.model.includes("only"));
+ $("#g2").innerHTML = hbars(rows, -4, 8, 2) + `<p class="small mut" style="margin-top:8px">Mean average precision on the three test states: ${ext.map(e => `${e.model} ${pct(e.AP, 1)}`).join(", ")}; deck rating only ${pct(R.external.find(e => e.model.startsWith("Deck")).AP, 1)}; base rate ${pct(R.external.find(e => e.model.startsWith("Prev")).AP, 1)}.</p>`;
+ const keep = ["Nearest states minus Random states", "Same climate region minus Random states", "Nearest states minus Farthest states"];
+ const sr = [];
+ for (const m of ["Logistic Regression", "XGBoost"]) {
+  sr.push({sub: m});
+  R.source.filter(s => s.model === m && keep.includes(s.cmp)).forEach(s => sr.push({label: s.cmp.replace(" minus ", " vs ").replace("Same climate region", "Same climate"), v: s.pp, lo: s.lo, hi: s.hi, c: col[m], extra: `<br><span class="mut" style="font-size:12px">${s.better}/${s.n}</span>`}));
+ }
+ $("#g3").innerHTML = hbars(sr, -2, 2, 2);
+ const imp = R.importance.filter(i => i.model === "Logistic Regression").sort((a, b) => b.drop - a.drop).slice(0, 8);
+ const impX = R.importance.filter(i => i.model === "XGBoost");
+ $("#g4").innerHTML = `<p class="sub" style="margin-top:0">Drop in average precision, points</p>` + hbars(imp.flatMap(i => {
+  const x = impX.find(j => j.pred === i.pred);
+  return [{label: NAME[i.pred] || i.pred, v: 100 * i.drop, c: col["Logistic Regression"]}, {label: '<span class="mut">XGBoost</span>', v: 100 * (x ? x.drop : 0), c: col.XGBoost}];
+ }), 0, 15, 2);
+}
+
+// ---------- routing and events ----------
+function route() {
+ const v = (location.hash || "#predict").slice(1), ok = ["predict", "bridges", "states", "findings"].includes(v) ? v : "predict";
+ document.querySelectorAll(".view").forEach(s => s.classList.toggle("on", s.id === "v-" + ok));
+ document.querySelectorAll(".tabs a").forEach(a => a.dataset.v === ok ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+ $("#sbar").style.display = ok === "predict" ? "" : "none";
+ if (!M) return;
+ if (ok === "bridges") showBridges();
+ if (ok === "states") renderStates();
+ if (ok === "findings") renderFindings();
+ if (ok === "predict") requestAnimationFrame(() => drawWhat(readForm()));
+}
+async function start() {
+ route();
+ [M, R] = await Promise.all(["model.json", "results.json"].map(f => fetch(f).then(r => r.json())));
+ const dv = R.states.filter(s => s.role === "development");
+ AVG = dv.reduce((a, s) => a + s.declines, 0) / dv.reduce((a, s) => a + s.n, 0);
+ buildForm();
+ let saved = null; try { saved = JSON.parse(localStorage.getItem("ndp-form")); } catch (e) {}
+ fillForm(saved || PRESETS[0]);
+ $("#form").addEventListener("input", update);
+ $("#form").addEventListener("submit", e => e.preventDefault());
+ document.querySelectorAll("[data-p]").forEach(b => b.addEventListener("click", () => fillForm(PRESETS[+b.dataset.p])));
+ $("#wv").addEventListener("change", () => drawWhat(readForm()));
+ const wro = new ResizeObserver(() => drawWhat(readForm())); wro.observe($("#wsvg"));
+ $("#bst").addEventListener("change", renderBridges);
+ $("#bsort").addEventListener("change", renderBridges);
+ $("#bflt").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; bF = b.dataset.f; $("#bflt").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); renderBridges(); });
+ $("#blist").addEventListener("click", e => {
+  const b = e.target.closest("button[data-id]"); if (!b) return;
+  const [f, id] = b.dataset.id.split("|"), rec = B.find(r => r.fips === f && r.id === id); if (!rec) return;
+  fillForm(rec); location.hash = "#predict"; window.scrollTo(0, 0);
+ });
+ $("#smod").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; sm = b.dataset.m; $("#smod").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); renderStates(); });
+ $("#smet").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; sk = b.dataset.k; $("#smet").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); renderStates(); });
+ document.querySelector("#v-states").addEventListener("click", e => {
+  if (e.target.closest("#seeB")) { bState = sSel; const sel = $("#bst"); if (sel.options.length) sel.value = sSel; location.hash = "#bridges"; return; }
+  const t = e.target.closest("[data-f]"); if (t && t.dataset.f) { sSel = t.dataset.f; renderStates(); }
+ });
+ route();
+}
+window.addEventListener("hashchange", route);
+start().catch(() => { document.querySelector("main").insertAdjacentHTML("afterbegin", '<p class="band">The model files could not be loaded. Reload the page to try again.</p>'); });
+}
+</script>
+</body>
+</html>
